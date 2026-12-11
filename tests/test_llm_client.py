@@ -96,3 +96,10 @@ def test_pacer_spaces_calls():
         pacer.wait("m")
     assert time.monotonic() - t0 >= 0.29
     pacer.wait("unpaced-model")  # no limit configured: returns at once
+
+
+def test_ollama_routing_and_free_cost():
+    from rag_bench.llm.client import provider_of
+
+    assert provider_of("ollama/qwen3:4b") == "ollama"
+    assert estimate_cost([req("x" * 4000, model="ollama/qwen3:4b")], {}, batch=False) == 0.0

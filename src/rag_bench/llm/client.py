@@ -123,6 +123,8 @@ class CachedBackend:
 
 
 def provider_of(model: str) -> str:
+    if model.startswith("ollama/"):
+        return "ollama"
     if model.startswith("gemini"):
         return "gemini"
     if model.startswith("claude"):
@@ -141,7 +143,9 @@ def routing_sender(mode: str = "batch", rpm: dict[str, float] | None = None, log
             by_provider.setdefault(provider_of(r.model), []).append(r)
         for provider, reqs in by_provider.items():
             if provider not in senders:
-                if provider == "gemini":
+                if provider == "ollama":
+                    senders[provider] = ollama_sender(log=log)
+                elif provider == "gemini":
                     senders[provider] = gemini_sender(mode, rpm=rpm, log=log)
                 else:
                     senders[provider] = anthropic_sender(mode, log=log)
@@ -156,7 +160,7 @@ def _concurrent(requests: list[LLMRequest], one, workers: int, log) -> dict[str,
     with ThreadPoolExecutor(workers) as pool:
         for i, (key, body) in enumerate(pool.map(one, requests), start=1):
             out[key] = body
-            if i % 50 == 0:
+            if i % 25 == 0:
                 log(f"  {i}/{len(requests)} done")
     return out
 
@@ -301,6 +305,54 @@ def gemini_sender(
     return send_batch if mode == "batch" else send_sync
 
 
+# ---------------------------------------------------------------- Ollama (local)
+
+OLLAMA_URL = "http://127.0.0.1:11434"
+
+
+def ollama_sender(workers: int = 1, num_ctx: int = 8192, log=print):
+    """A local model served by Ollama: free and unlimited, slower on CPU.
+
+    Model names look like "ollama/qwen3:4b". Thinking is off unless an effort is set,
+    because on CPU the hidden reasoning tokens dominate the run time.
+    """
+    import httpx
+
+    client = httpx.Client(base_url=OLLAMA_URL, timeout=600)
+
+    def one(r: LLMRequest) -> tuple[str, Body]:
+        payload: dict = {
+            "model": r.model.removeprefix("ollama/"),
+            "messages": [
+                {"role": "system", "content": r.system},
+                # Qwen3 keeps reasoning out loud unless told; harmless for other models.
+                {"role": "user", "content": r.user + ("" if r.effort else "\n/no_think")},
+            ],
+            "stream": False,
+            "think": bool(r.effort),
+            "options": {"num_predict": r.max_tokens, "temperature": 0, "num_ctx": num_ctx},
+        }
+        if r.schema is not None:
+            payload["format"] = r.schema.model_json_schema()
+        try:
+            resp = client.post("/api/chat", json=payload)
+            resp.raise_for_status()
+        except httpx.HTTPError as e:
+            return r.key, {"error": f"ollama: {e}"}
+        data = resp.json()
+        return r.key, {
+            "text": data.get("message", {}).get("content", ""),
+            "input_tokens": data.get("prompt_eval_count", 0),
+            "output_tokens": data.get("eval_count", 0),
+            "stop_reason": "max_tokens" if data.get("done_reason") == "length" else "end_turn",
+        }
+
+    def send(requests: list[LLMRequest]) -> dict[str, Body]:
+        return _concurrent(requests, one, workers, log)
+
+    return send
+
+
 # ---------------------------------------------------------------- Anthropic
 
 
@@ -387,7 +439,7 @@ def estimate_cost(
     """Rough USD cost: ~4 characters per input token, expected output per request."""
     total = 0.0
     for r in requests:
-        price_in, price_out = prices[r.model]
+        price_in, price_out = prices.get(r.model, (0.0, 0.0))  # local models cost nothing
         chars = len(r.system) + len(r.user)
         total += chars / 4 / 1e6 * price_in + r.expected_output_tokens / 1e6 * price_out
     return total / 2 if batch else total

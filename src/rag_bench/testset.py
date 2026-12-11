@@ -21,7 +21,8 @@ from rag_bench.llm import prompts as P
 from rag_bench.llm.client import Backend, LLMRequest
 from rag_bench.schema import Document, Question, Span
 
-TARGETS = {"factual": 90, "multi_hop": 38, "unanswerable": 22}
+# Sized for a local model (one full run overnight); raise them with a faster or paid model.
+TARGETS = {"factual": 60, "multi_hop": 25, "unanswerable": 15}
 DEV_FRACTION = 2 / 3
 MIN_PASSAGE, MAX_PASSAGE = 1200, 2400
 

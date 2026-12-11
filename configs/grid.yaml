@@ -37,29 +37,29 @@ top_k: [3, 5, 10]
 baselines:
   naive-rag: {chunk_size: 1000, embedding: minilm, retriever: dense, reranker: none, top_k: 5}
   bm25-only: {chunk_size: 1000, embedding: none, retriever: bm25, reranker: none, top_k: 5}
-finalists: 5                 # best retrieval configs on the dev split, ranked by nDCG@k
+finalists: 3                 # best retrieval configs on the dev split, ranked by nDCG@k
                              # (kept small: each finalist costs 2 LLM calls per question)
 
 llm:
-  # Provider is picked from the model name (gemini-* or claude-*).
-  # Default: the Gemini API free tier (no cost). It has no batch mode and per-minute and
-  # per-day request limits, so calls run in "sync" mode, paced by `rpm`. When the daily
-  # quota runs out the run stops cleanly; answers are cached, so re-running resumes.
-  # Quotas reset at midnight Pacific time. Your real limits: aistudio.google.com/rate-limit
+  # Provider is picked from the model name: ollama/* (local), gemini-* or claude-*.
+  # Default: a local model served by Ollama, so the whole benchmark is free and has no quota.
+  # On this machine it runs on the GPU (AMD RX 6650 XT through Vulkan): ~8 s per answer.
+  # Same model as generator and judge is a known bias, measured by scripts/review.py answers.
   free_tier: true
   mode: sync
-  generator: gemini-3.1-flash-lite
-  judge: gemini-3.8-flash      # one step up: a judge as weak as the generator lets errors through
-  testset_model: gemini-3.8-flash
-  rpm:                         # conservative guesses; raise them to match your AI Studio limits
+  generator: ollama/qwen3:4b-instruct
+  judge: ollama/qwen3:4b-instruct
+  testset_model: ollama/qwen3:4b-instruct
+  # Gemini free tier alternative (20 requests/day on gemini-3.8-flash, too few for a full run):
+  #   generator: gemini-3.1-flash-lite, judge/testset_model: gemini-3.8-flash
+  # Paid alternative (half price in batch): free_tier: false, mode: batch, claude-haiku-5-5.
+  rpm:                         # pacing for API free tiers; local models are not paced
     gemini-3.1-flash-lite: 15
     gemini-3.8-flash: 10
-  # Effort / thinking level: low | medium | high; empty = the model's default.
+  # Effort / thinking level: low | medium | high; empty = no extra reasoning.
   generator_effort: ""
   judge_effort: ""
   testset_effort: ""
-  # Paid alternative (half price in batch): set free_tier: false, mode: batch, and e.g.
-  # generator/judge/testset_model: claude-haiku-5-5.
   # USD per million tokens (input, output), standard tier; batch requests cost half.
   # Sources: Anthropic and Gemini API pricing pages (checked 2026-12-11).
   # gemini-3.8-flash doubles to (1.50, 7.50) on 2027-01-01.

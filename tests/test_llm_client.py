@@ -1,3 +1,5 @@
+import contextlib
+
 from rag_bench.llm.cache import ResponseCache, request_key
 from rag_bench.llm.client import CachedBackend, LLMRequest, estimate_cost
 
@@ -103,3 +105,19 @@ def test_ollama_routing_and_free_cost():
 
     assert provider_of("ollama/qwen3:4b") == "ollama"
     assert estimate_cost([req("x" * 4000, model="ollama/qwen3:4b")], {}, batch=False) == 0.0
+
+
+def test_progress_is_cached_slice_by_slice(tmp_path):
+    calls = []
+
+    def send(requests):
+        calls.append(len(requests))
+        if len(calls) == 2:
+            raise KeyboardInterrupt  # the run dies in the middle
+        return {r.key: {"text": "ok", "stop_reason": "end_turn"} for r in requests}
+
+    cache = ResponseCache(tmp_path / "c.sqlite")
+    backend = CachedBackend(cache, send, slice_size=3)
+    with contextlib.suppress(KeyboardInterrupt):
+        backend.run([req(str(i)) for i in range(7)])
+    assert len(backend.misses([req(str(i)) for i in range(7)])) == 4  # first slice survived

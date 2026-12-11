@@ -41,7 +41,9 @@ def _backend(mode: str, grid, yes: bool) -> CachedBackend:
             raise typer.Abort()
         return send(requests)
 
-    return CachedBackend(ResponseCache(CACHE / "llm.sqlite"), confirmed_send)
+    # Batch mode sends everything at once; sync mode caches every few calls.
+    slice_size = None if mode == "batch" else 8
+    return CachedBackend(ResponseCache(CACHE / "llm.sqlite"), confirmed_send, slice_size)
 
 
 @app.command()

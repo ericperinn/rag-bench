@@ -97,9 +97,10 @@ def _to_result(req: LLMRequest, body: Body, from_cache: bool) -> LLMResult:
 class CachedBackend:
     """Serves cached responses and sends only the misses to `send`."""
 
-    def __init__(self, cache: ResponseCache, send: Sender):
+    def __init__(self, cache: ResponseCache, send: Sender, slice_size: int | None = 8):
         self.cache = cache
         self.send = send
+        self.slice_size = slice_size
 
     def misses(self, requests: list[LLMRequest]) -> list[LLMRequest]:
         unique = {r.key: r for r in requests}
@@ -108,8 +109,11 @@ class CachedBackend:
     def run(self, requests: list[LLMRequest]) -> list[LLMResult]:
         todo = self.misses(requests)
         failed: dict[str, Body] = {}
-        if todo:
-            for key, body in self.send(todo).items():
+        # Send in slices and cache each slice right away, so an interrupted run keeps its work.
+        # Batch APIs get everything in one go (that is where the discount is).
+        step = len(todo) if self.slice_size is None else self.slice_size
+        for start in range(0, len(todo), max(step, 1)):
+            for key, body in self.send(todo[start : start + step]).items():
                 if body.get("error"):
                     failed[key] = body  # transient failures are reported, never cached
                 else:

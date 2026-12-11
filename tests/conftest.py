@@ -17,6 +17,8 @@ def docs() -> list[Document]:
             "Apollo 11",
             "https://example.org/apollo",
             "Apollo 11 landed on the Moon on July 20, 1969. Neil Armstrong and Buzz Aldrin "
-            "walked on the surface while Michael Collins orbited in the command module.\n\n" * 10,
+            "walked on the surface while Michael Collins orbited in the command module.\n\n"
+            * 10
+            + "The lunar module of the mission was named Eagle by its crew.",
         ),
     ]

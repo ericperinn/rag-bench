@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from pathlib import Path
 
 import pandas as pd
 import typer
@@ -83,9 +84,9 @@ def build_testset(mode: str = ModeOpt, yes: bool = YesOpt) -> None:
     typer.echo(statuses.to_string())
 
 
-def _questions() -> list:
+def _questions(path: Path = TESTSET_FILE) -> list:
     """The testset minus questions rejected during human review."""
-    questions = load_questions(TESTSET_FILE)
+    questions = load_questions(path)
     review = TESTSET_DIR / "review.jsonl"
     if review.exists():
         from rag_bench.schema import read_jsonl
@@ -97,16 +98,27 @@ def _questions() -> list:
 
 @app.command()
 def run_retrieval(
-    run: str = RunOpt, limit: int = typer.Option(0, help="Only N questions.")
+    run: str = RunOpt,
+    limit: int = typer.Option(0, help="Only N questions."),
+    testset: Path = typer.Option(TESTSET_FILE, help="Questions file (JSONL)."),
+    embeddings: str = typer.Option("", help="Comma-separated subset of embedding names."),
 ) -> None:
     """Run every retrieval config (local models only, no API cost)."""
+    from dataclasses import replace
+
     from rag_bench.experiment import run_retrieval as run_grid
 
     grid = load_grid()
-    questions = _questions()
+    if embeddings:
+        keep = set(embeddings.split(","))
+        grid = replace(grid, embeddings=[e for e in grid.embeddings if e.name in keep])
+    questions = _questions(testset)
     if limit:
         questions = questions[:limit]
     run_dir = RESULTS / run
+    run_dir.mkdir(parents=True, exist_ok=True)
+    # Each run keeps the exact questions it was scored on (the dashboard reads them).
+    write_jsonl(run_dir / "questions.jsonl", (q.to_dict() for q in questions))
     per_query = run_grid(grid, load_documents(CORPUS_FILE), questions, run_dir)
     summary = analysis.retrieval_summary(per_query, seed=grid.seed)
     summary.to_parquet(run_dir / "retrieval_summary.parquet")
@@ -130,7 +142,7 @@ def run_generation(run: str = RunOpt, mode: str = ModeOpt, yes: bool = YesOpt) -
     chunks = pd.read_parquet(run_dir / "chunks.parquet", columns=["chunk_id", "text"])
     texts = dict(zip(chunks["chunk_id"], chunks["text"], strict=True))
     finalists = json.loads((run_dir / "finalists.json").read_text())
-    questions = _questions()
+    questions = load_questions(run_dir / "questions.jsonl")
     backend = _backend(mode, grid.llm.prices, yes)
 
     rows = finalist_rows(per_query, finalists)
@@ -164,6 +176,7 @@ def publish(run: str = RunOpt) -> None:
         "generation_per_query.parquet",
         "generation_summary.parquet",
         "finalists.json",
+        "questions.jsonl",
     ]:
         if (src / name).exists():
             shutil.copy2(src / name, dst / name)

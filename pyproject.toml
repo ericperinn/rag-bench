@@ -47,7 +47,12 @@ target-version = "py312"
 [tool.ruff.lint]
 select = ["E", "F", "I", "UP", "B", "SIM"]
 
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 addopts = "-q"
 filterwarnings = ["ignore:`langchain-community` is being sunset:DeprecationWarning"]
+
+[tool.ruff.lint.flake8-bugbear]
+# Typer declares CLI options as call defaults.
+extend-immutable-calls = ["typer.Option", "typer.Argument"]

@@ -6,7 +6,7 @@ import html
 
 import plotly.graph_objects as go
 import streamlit as st
-from common import ERROR_COLORS, ERROR_LABELS, ROOT, load, pick_run, short, style
+from common import ERROR_COLORS, ERROR_LABELS, load, pick_run, short, style
 
 from rag_bench.metrics.generation import ERROR_TYPES
 from rag_bench.schema import load_questions
@@ -66,7 +66,7 @@ if rows.empty:
     st.success("No answers of these types for this config.")
     st.stop()
 
-questions = {q.qid: q for q in load_questions(ROOT / "data" / "testset" / "questions.jsonl")}
+questions = {q.qid: q for q in load_questions(run_dir / "questions.jsonl")}
 qid = st.selectbox(
     f"Question ({len(rows)})", rows.qid.tolist(),
     format_func=lambda q: f"{q} · {ERROR_LABELS[rows.set_index('qid').loc[q, 'error_type']]} · "

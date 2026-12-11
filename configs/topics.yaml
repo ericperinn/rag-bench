@@ -1,0 +1,66 @@
+# English Wikipedia articles that make up the corpus. One theme on purpose:
+# articles about related missions share vocabulary, which gives the retrievers
+# realistic distractors to get wrong.
+source: https://en.wikipedia.org/w/api.php
+min_chars: 8000
+titles:
+  - Apollo program
+  - Apollo 8
+  - Apollo 11
+  - Apollo 13
+  - Apollo 17
+  - Gemini program
+  - Project Mercury
+  - Vostok 1
+  - Yuri Gagarin
+  - Valentina Tereshkova
+  - Sputnik 1
+  - Space Race
+  - Luna programme
+  - Soyuz programme
+  - Salyut programme
+  - Mir
+  - Skylab
+  - International Space Station
+  - Tiangong space station
+  - Space Shuttle program
+  - Space Shuttle Challenger disaster
+  - Space Shuttle Columbia disaster
+  - Hubble Space Telescope
+  - James Webb Space Telescope
+  - Chandra X-ray Observatory
+  - Kepler space telescope
+  - Spitzer Space Telescope
+  - Voyager 1
+  - Voyager 2
+  - Pioneer 10
+  - Cassini–Huygens
+  - Galileo (spacecraft)
+  - Juno (spacecraft)
+  - New Horizons
+  - Rosetta (spacecraft)
+  - Dawn (spacecraft)
+  - Mars Pathfinder
+  - Spirit (rover)
+  - Opportunity (rover)
+  - Curiosity (rover)
+  - Perseverance (rover)
+  - Ingenuity (helicopter)
+  - Viking program
+  - Mars Express
+  - Mangalyaan
+  - Chandrayaan-3
+  - Chang'e 4
+  - Hayabusa2
+  - OSIRIS-REx
+  - Artemis program
+  - Artemis I
+  - SpaceX Dragon 2
+  - Falcon 9
+  - Starship (spacecraft)
+  - Saturn V
+  - N1 (rocket)
+  - Ariane 5
+  - Parker Solar Probe
+  - Gaia (spacecraft)
+  - Double Asteroid Redirection Test

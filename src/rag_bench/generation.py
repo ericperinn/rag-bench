@@ -7,7 +7,7 @@ import pandas as pd
 
 from rag_bench.config import GridConfig
 from rag_bench.llm import prompts as P
-from rag_bench.llm.client import Backend, LLMRequest, structured
+from rag_bench.llm.client import Backend, LLMRequest
 from rag_bench.metrics.generation import (
     CORRECTNESS_SCORE,
     classify_error,
@@ -31,18 +31,11 @@ def generation_requests(
         reqs.append(
             LLMRequest(
                 tag=f"gen|{row.config_id}|{row.qid}",
-                params={
-                    "model": grid.llm.generator,
-                    "max_tokens": 4000,
-                    "system": P.GENERATION_SYSTEM,
-                    "messages": [
-                        {
-                            "role": "user",
-                            "content": P.generation_prompt(q.question, _passages(row, texts)),
-                        }
-                    ],
-                    "output_config": {"effort": grid.llm.generator_effort},
-                },
+                model=grid.llm.generator,
+                system=P.GENERATION_SYSTEM,
+                user=P.generation_prompt(q.question, _passages(row, texts)),
+                max_tokens=4000,
+                effort=grid.llm.generator_effort,
                 expected_output_tokens=300,
             )
         )
@@ -61,13 +54,12 @@ def judge_requests(
         reqs.append(
             LLMRequest(
                 tag=f"judge|{row.config_id}|{row.qid}",
-                params={
-                    "model": grid.llm.judge,
-                    "max_tokens": 6000,
-                    "system": P.JUDGE_SYSTEM,
-                    "messages": [{"role": "user", "content": user}],
-                    "output_config": {**structured(P.Verdict), "effort": grid.llm.judge_effort},
-                },
+                model=grid.llm.judge,
+                system=P.JUDGE_SYSTEM,
+                user=user,
+                schema=P.Verdict,
+                max_tokens=6000,
+                effort=grid.llm.judge_effort,
                 expected_output_tokens=500,
             )
         )

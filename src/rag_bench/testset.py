@@ -18,7 +18,7 @@ from dataclasses import dataclass
 
 from rag_bench.config import GridConfig
 from rag_bench.llm import prompts as P
-from rag_bench.llm.client import Backend, LLMRequest, structured
+from rag_bench.llm.client import Backend, LLMRequest
 from rag_bench.schema import Document, Question, Span
 
 TARGETS = {"factual": 90, "multi_hop": 38, "unanswerable": 22}
@@ -99,16 +99,9 @@ def locate_quote(text: str, quote: str, hint: int = 0) -> tuple[int, int] | None
 
 def _request(tag: str, model: str, system: str, user: str, schema, effort: str) -> LLMRequest:
     return LLMRequest(
-        tag=tag,
-        params={
-            "model": model,
-            "max_tokens": 8000,
-            "system": system,
-            "messages": [{"role": "user", "content": user}],
-            "output_config": {**structured(schema), "effort": effort},
-        },
-        expected_output_tokens=600,
-    )
+        tag=tag, model=model, system=system, user=user, schema=schema,
+        max_tokens=8000, effort=effort, expected_output_tokens=600,
+    )  # fmt: skip
 
 
 def candidate_requests(docs: list[Document], grid: GridConfig) -> tuple[list[LLMRequest], dict]:
@@ -210,12 +203,26 @@ def build_testset(
         if q.answerable:
             user = P.check_prompt(q.question, q.answer, quotes)
             checks.append(
-                _request(tag, grid.llm.judge, P.CHECK_SYSTEM, user, P.QuestionCheck, "low")
+                _request(
+                    tag,
+                    grid.llm.judge,
+                    P.CHECK_SYSTEM,
+                    user,
+                    P.QuestionCheck,
+                    grid.llm.judge_effort,
+                )
             )
         else:
             user = P.answerable_prompt(q.question, retrieve_for_check(q.question))
             checks.append(
-                _request(tag, grid.llm.judge, P.CHECK_SYSTEM, user, P.AnswerableCheck, "low")
+                _request(
+                    tag,
+                    grid.llm.judge,
+                    P.CHECK_SYSTEM,
+                    user,
+                    P.AnswerableCheck,
+                    grid.llm.judge_effort,
+                )
             )
     log(f"auditing {len(checks)} candidates")
     verdicts = {r.tag: r for r in backend.run(checks)}

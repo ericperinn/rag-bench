@@ -15,7 +15,7 @@ from rag_bench.config import GridConfig, load_grid
 from rag_bench.experiment import NO_RERANKER, RetrievalConfig
 from rag_bench.llm import prompts as P
 from rag_bench.llm.cache import ResponseCache
-from rag_bench.llm.client import CachedBackend, LLMRequest, anthropic_sender
+from rag_bench.llm.client import CachedBackend, LLMRequest, routing_sender
 from rag_bench.paths import CACHE, CORPUS_FILE
 from rag_bench.retrieval.bm25 import build_bm25
 from rag_bench.retrieval.dense import DenseRetriever, Embedder, cached_embeddings
@@ -56,19 +56,11 @@ def answer(question: str, config_id: str) -> dict:
     docs = build_retriever(cfg, grid).invoke(question)[: cfg.top_k]
     request = LLMRequest(
         tag="ask",
-        params={
-            "model": grid.llm.generator,
-            "max_tokens": 4000,
-            "system": P.GENERATION_SYSTEM,
-            "messages": [
-                {
-                    "role": "user",
-                    "content": P.generation_prompt(question, [d.page_content for d in docs]),
-                }
-            ],
-            "output_config": {"effort": grid.llm.generator_effort},
-        },
+        model=grid.llm.generator,
+        system=P.GENERATION_SYSTEM,
+        user=P.generation_prompt(question, [d.page_content for d in docs]),
+        effort=grid.llm.generator_effort,
     )
-    backend = CachedBackend(ResponseCache(CACHE / "llm.sqlite"), anthropic_sender("sync"))
+    backend = CachedBackend(ResponseCache(CACHE / "llm.sqlite"), routing_sender("sync"))
     result = backend.run([request])[0]
     return {"documents": docs, "answer": result.error or result.text}

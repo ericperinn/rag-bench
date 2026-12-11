@@ -12,7 +12,7 @@ import typer
 from rag_bench import analysis
 from rag_bench.config import load_grid
 from rag_bench.llm.cache import ResponseCache
-from rag_bench.llm.client import CachedBackend, LLMRequest, anthropic_sender, estimate_cost
+from rag_bench.llm.client import CachedBackend, LLMRequest, estimate_cost, routing_sender
 from rag_bench.paths import CACHE, CORPUS_FILE, RESULTS, TESTSET_DIR, TESTSET_FILE
 from rag_bench.schema import load_documents, load_questions, write_jsonl
 
@@ -25,7 +25,7 @@ YesOpt = typer.Option(False, "--yes", "-y", help="Skip the cost confirmation.")
 
 def _backend(mode: str, prices: dict, yes: bool) -> CachedBackend:
     """A cached backend whose sender asks before spending money."""
-    send = anthropic_sender(mode)
+    send = routing_sender(mode)
 
     def confirmed_send(requests: list[LLMRequest]) -> dict[str, dict]:
         cost = estimate_cost(requests, prices, batch=mode == "batch")

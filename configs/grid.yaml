@@ -40,15 +40,25 @@ baselines:
 finalists: 8                 # best retrieval configs on the dev split, ranked by nDCG@k
 
 llm:
-  generator: claude-opus-5-5
-  generator_effort: medium
-  judge: claude-sonnet-5-5
-  judge_effort: medium
-  testset_model: claude-opus-5-5
-  # USD per million tokens (input, output); batch requests cost half.
+  # Provider is picked from the model name (gemini-* or claude-*).
+  # Generator: the cheapest current stable Gemini. Judge and testset writer: one step up,
+  # because a judge as weak as the generator lets its mistakes through.
+  generator: gemini-3.1-flash-lite
+  judge: gemini-3.8-flash
+  testset_model: gemini-3.8-flash
+  # Thinking/effort level: low | medium | high; empty = the model's default.
+  generator_effort: ""
+  judge_effort: ""
+  testset_effort: ""
+  # USD per million tokens (input, output), standard tier; batch requests cost half.
+  # Source: ai.google.dev/gemini-api/docs/pricing (checked 2026-12-11).
+  # gemini-3.8-flash doubles to (1.50, 7.50) on 2027-01-01.
   prices:
-    claude-opus-5-5: [4.0, 20.0]
-    claude-sonnet-5-5: [2.0, 10.0]
+    gemini-3.1-flash-lite: [0.25, 1.50]
+    gemini-3.5-flash-lite: [0.30, 2.50]
+    gemini-3.8-flash: [0.75, 3.75]
     claude-haiku-5-5: [0.10, 0.50]
+    claude-sonnet-5-5: [2.0, 10.0]
+    claude-opus-5-5: [4.0, 20.0]
 
 seed: 13

@@ -27,8 +27,8 @@ def fake_sender(requests):
 
     out = {}
     for r in requests:
-        user = r.params["messages"][0]["content"]
-        system = r.params["system"]
+        user = r.user
+        system = r.system
         if "audit" in system:
             body = (
                 {"answerable": False}

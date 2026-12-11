@@ -13,7 +13,7 @@ from rag_bench.llm.prompts import ABSTAIN
 def fake_claude(requests):
     out = {}
     for r in requests:
-        user = r.params["messages"][0]["content"]
+        user = r.user
         if "system_answer" in user:  # judge
             abstained = ABSTAIN in user
             text = json.dumps({

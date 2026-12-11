@@ -31,6 +31,7 @@ class LLMSettings:
     judge: str
     judge_effort: str
     testset_model: str
+    testset_effort: str
     prices: dict[str, tuple[float, float]]
 
 
@@ -73,10 +74,11 @@ def load_grid(path: Path | None = None) -> GridConfig:
         finalists=int(raw.get("finalists", 8)),
         llm=LLMSettings(
             generator=llm["generator"],
-            generator_effort=llm["generator_effort"],
+            generator_effort=llm.get("generator_effort", ""),
             judge=llm["judge"],
-            judge_effort=llm["judge_effort"],
+            judge_effort=llm.get("judge_effort", ""),
             testset_model=llm["testset_model"],
+            testset_effort=llm.get("testset_effort", ""),
             prices={k: tuple(v) for k, v in llm["prices"].items()},
         ),
         seed=int(raw.get("seed", 13)),

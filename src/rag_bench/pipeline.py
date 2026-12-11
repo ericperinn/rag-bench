@@ -61,6 +61,8 @@ def answer(question: str, config_id: str) -> dict:
         user=P.generation_prompt(question, [d.page_content for d in docs]),
         effort=grid.llm.generator_effort,
     )
-    backend = CachedBackend(ResponseCache(CACHE / "llm.sqlite"), routing_sender("sync"))
+    backend = CachedBackend(
+        ResponseCache(CACHE / "llm.sqlite"), routing_sender("sync", rpm=grid.llm.rpm)
+    )
     result = backend.run([request])[0]
     return {"documents": docs, "answer": result.error or result.text}

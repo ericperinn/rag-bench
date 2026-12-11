@@ -16,7 +16,7 @@ in a Streamlit dashboard.
 
 That makes about 240 retrieval configurations. All of them are scored for free with local models. The best
 ones on the dev split, plus two deliberate baselines ("naive RAG" and "BM25 only"), go on to
-answer generation and grading by an LLM judge (Claude Haiku 5.5 by default; Gemini also supported).
+answer generation and grading by an LLM judge (Gemini free tier by default; Claude also supported).
 
 ## Method
 
@@ -25,7 +25,7 @@ answer generation and grading by an LLM judge (Claude Haiku 5.5 by default; Gemi
 than a chunk. They share one theme on purpose: Apollo 11 and Apollo 13 share most of their vocabulary,
 which gives the retrievers realistic distractors.
 
-**Testset.** About 150 synthetic questions written by an LLM (claude-haiku-5-5 by default) from sampled passages:
+**Testset.** About 150 synthetic questions written by an LLM (gemini-3.8-flash by default) from sampled passages:
 factual (~60%), multi-hop across two passages (~25%) and unanswerable (~15%, to test whether
 the system knows when to say "I don't know"). Each answerable question has **gold evidence
 spans**: character offsets of a verbatim quote, located in the source text. A candidate whose
@@ -42,7 +42,7 @@ labels work for any chunk size.
 each gold span once, at the first chunk that covers it. Otherwise small overlapping chunks would get
 credit for redundancy. Also tracked: context tokens sent to the LLM, and latency.
 
-**Generation metrics.** An LLM judge (claude-haiku-5-5 by default, structured outputs) grades each
+**Generation metrics.** An LLM judge (gemini-3.8-flash by default, structured outputs) grades each
 answer against the reference (correct / partial / incorrect). It splits the answer into claims
 and checks each claim against the retrieved context (faithfulness), detects abstentions and
 rates relevance. Token F1 is a judge-free sanity check. Before you trust the judge, compare it
@@ -72,12 +72,12 @@ uv run pytest                                  # offline, about 10 s
 uv run rag-bench fetch-corpus                  # optional: the snapshot is already committed
 uv run python scripts/precompute_embeddings.py # optional: warms the embedding cache (CPU, slow)
 
-# credentials: `ant auth login`, or set ANTHROPIC_API_KEY (GEMINI_API_KEY for gemini-* models)
-uv run rag-bench build-testset                 # well under $1, asks before spending
+# GEMINI_API_KEY from a project WITHOUT billing = free tier (default). Claude: ANTHROPIC_API_KEY
+uv run rag-bench build-testset                 # free tier: $0, paced; re-run to resume
 uv run python scripts/review.py questions      # optional human pass
 
 uv run rag-bench run-retrieval                 # all configs, local models, no API cost
-uv run rag-bench run-generation                # finalists only, ~$3, asks before spending
+uv run rag-bench run-generation                # free tier: $0; may span days of quota
 uv run python scripts/review.py answers        # human grades to validate the judge
 
 uv run rag-bench publish                       # copy small result tables to results/published/
@@ -86,7 +86,7 @@ uv run streamlit run dashboard/Overview.py
 
 API calls go through the provider's batch API (half price) by default. Pass `--mode sync` for
 faster turnaround. Every response is cached in `cache/llm.sqlite`, so re-runs are free. The
-generator (default `claude-haiku-5-5`), the judge and their thinking levels are set in
+generator (default `gemini-3.1-flash-lite`), the judge and their thinking levels are set in
 `configs/grid.yaml`. Model names route by prefix: `claude-*` to the Anthropic API, `gemini-*` to Gemini.
 
 Try one configuration interactively:

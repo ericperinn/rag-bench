@@ -19,17 +19,24 @@ from rag_bench.schema import load_documents, load_questions, write_jsonl
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
 RunOpt = typer.Option("main", "--run", help="Results folder under results/.")
-ModeOpt = typer.Option("batch", help="'batch' (50% cheaper, minutes to hours) or 'sync'.")
+ModeOpt = typer.Option(
+    "", help="'batch' (half price, paid accounts) or 'sync'. Default: llm.mode in grid.yaml."
+)
 YesOpt = typer.Option(False, "--yes", "-y", help="Skip the cost confirmation.")
 
 
-def _backend(mode: str, prices: dict, yes: bool) -> CachedBackend:
+def _backend(mode: str, grid, yes: bool) -> CachedBackend:
     """A cached backend whose sender asks before spending money."""
-    send = routing_sender(mode)
+    mode = mode or grid.llm.mode
+    prices = grid.llm.prices
+    send = routing_sender(mode, rpm=grid.llm.rpm)
 
     def confirmed_send(requests: list[LLMRequest]) -> dict[str, dict]:
         cost = estimate_cost(requests, prices, batch=mode == "batch")
-        typer.echo(f"{len(requests)} uncached requests, estimated cost ~${cost:.2f} ({mode} mode)")
+        free = " (free tier: $0, paced by rpm)" if grid.llm.free_tier else ""
+        typer.echo(
+            f"{len(requests)} uncached requests, list price ~${cost:.2f} ({mode} mode){free}"
+        )
         if not yes and not typer.confirm("Send them?"):
             raise typer.Abort()
         return send(requests)
@@ -75,7 +82,7 @@ def build_testset(mode: str = ModeOpt, yes: bool = YesOpt) -> None:
         found.update({d.metadata["chunk_id"]: d.page_content for d in dense.invoke(question)})
         return list(found.values())
 
-    questions, audit = build(docs, grid, _backend(mode, grid.llm.prices, yes), retrieve)
+    questions, audit = build(docs, grid, _backend(mode, grid, yes), retrieve)
     write_jsonl(TESTSET_FILE, (q.to_dict() for q in questions))
     write_jsonl(TESTSET_DIR / "audit.jsonl", audit)
     counts = pd.DataFrame([{"qtype": q.qtype, "split": q.split} for q in questions])
@@ -143,7 +150,7 @@ def run_generation(run: str = RunOpt, mode: str = ModeOpt, yes: bool = YesOpt) -
     texts = dict(zip(chunks["chunk_id"], chunks["text"], strict=True))
     finalists = json.loads((run_dir / "finalists.json").read_text())
     questions = load_questions(run_dir / "questions.jsonl")
-    backend = _backend(mode, grid.llm.prices, yes)
+    backend = _backend(mode, grid, yes)
 
     rows = finalist_rows(per_query, finalists)
     typer.echo(f"generating answers: {len(finalists)} configs x {rows['qid'].nunique()} questions")

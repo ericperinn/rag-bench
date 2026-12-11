@@ -33,6 +33,9 @@ class LLMSettings:
     testset_model: str
     testset_effort: str
     prices: dict[str, tuple[float, float]]
+    mode: str = "batch"
+    free_tier: bool = False
+    rpm: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -80,6 +83,9 @@ def load_grid(path: Path | None = None) -> GridConfig:
             testset_model=llm["testset_model"],
             testset_effort=llm.get("testset_effort", ""),
             prices={k: tuple(v) for k, v in llm["prices"].items()},
+            mode=llm.get("mode", "batch"),
+            free_tier=bool(llm.get("free_tier", False)),
+            rpm={k: float(v) for k, v in (llm.get("rpm") or {}).items()},
         ),
         seed=int(raw.get("seed", 13)),
         raw=raw,

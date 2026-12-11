@@ -67,3 +67,32 @@ def test_gemini_safety_block_is_an_error(tmp_path):
         lambda rs: {r.key: {"text": "", "stop_reason": "SAFETY"} for r in rs},
     )
     assert backend.run([req("x")])[0].error == "refusal"
+
+
+def test_retry_delay_uses_server_hint_then_backoff():
+    from rag_bench.llm.client import retry_delay
+
+    assert retry_delay("Please retry in 12.5s.", 0) == 13.5
+    assert retry_delay("'retryDelay': '30s'", 3) == 31.0
+    assert retry_delay("overloaded", 0) == 5.0
+    assert retry_delay("overloaded", 10) == 120.0
+
+
+def test_daily_quota_detection():
+    from rag_bench.llm.client import is_daily_quota
+
+    assert is_daily_quota("Quota exceeded for metric: GenerateRequestsPerDayPerProjectPerModel")
+    assert not is_daily_quota("Quota exceeded for metric: GenerateRequestsPerMinutePerProject")
+
+
+def test_pacer_spaces_calls():
+    import time
+
+    from rag_bench.llm.client import Pacer
+
+    pacer = Pacer({"m": 600})  # one call every 0.1 s
+    t0 = time.monotonic()
+    for _ in range(4):
+        pacer.wait("m")
+    assert time.monotonic() - t0 >= 0.29
+    pacer.wait("unpaced-model")  # no limit configured: returns at once

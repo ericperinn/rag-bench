@@ -11,6 +11,8 @@ different model would contaminate the comparison. Refusals and safety blocks are
 from __future__ import annotations
 
 import json
+import re
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
@@ -128,7 +130,7 @@ def provider_of(model: str) -> str:
     raise ValueError(f"unknown provider for model {model!r}")
 
 
-def routing_sender(mode: str = "batch", log=print) -> Sender:
+def routing_sender(mode: str = "batch", rpm: dict[str, float] | None = None, log=print) -> Sender:
     """Send each request to its provider; SDK clients are created only when needed."""
     senders: dict[str, Sender] = {}
 
@@ -139,8 +141,10 @@ def routing_sender(mode: str = "batch", log=print) -> Sender:
             by_provider.setdefault(provider_of(r.model), []).append(r)
         for provider, reqs in by_provider.items():
             if provider not in senders:
-                factory = gemini_sender if provider == "gemini" else anthropic_sender
-                senders[provider] = factory(mode, log=log)
+                if provider == "gemini":
+                    senders[provider] = gemini_sender(mode, rpm=rpm, log=log)
+                else:
+                    senders[provider] = anthropic_sender(mode, log=log)
             out.update(senders[provider](reqs))
         return out
 
@@ -160,11 +164,57 @@ def _concurrent(requests: list[LLMRequest], one, workers: int, log) -> dict[str,
 # ---------------------------------------------------------------- Gemini
 
 
-def gemini_sender(mode: str = "batch", workers: int = 8, poll_seconds: int = 30, log=print):
+class Pacer:
+    """Spaces calls to each model to stay under a requests-per-minute limit (thread-safe)."""
+
+    def __init__(self, rpm: dict[str, float] | None = None):
+        self.interval = {m: 60.0 / v for m, v in (rpm or {}).items() if v}
+        self.next_slot: dict[str, float] = {}
+        self.lock = threading.Lock()
+
+    def wait(self, model: str) -> None:
+        gap = self.interval.get(model)
+        if not gap:
+            return
+        with self.lock:
+            now = time.monotonic()
+            slot = max(now, self.next_slot.get(model, now))
+            self.next_slot[model] = slot + gap
+        time.sleep(max(0.0, slot - now))
+
+
+_RETRY_DELAY = re.compile(r"retry(?:Delay)?['\"]?\s*[:=]?\s*['\"]?(?:in\s+)?([\d.]+)\s*s", re.I)
+MAX_RETRIES = 6
+
+
+def retry_delay(message: str, attempt: int) -> float:
+    """Server-suggested delay when the error carries one, else exponential backoff."""
+    match = _RETRY_DELAY.search(message or "")
+    if match:
+        return float(match.group(1)) + 1.0
+    return min(120.0, 5.0 * 2**attempt)
+
+
+def is_daily_quota(message: str) -> bool:
+    return bool(re.search(r"per ?day|PerDay|daily", message or "", re.I))
+
+
+def gemini_sender(
+    mode: str = "batch",
+    workers: int = 4,
+    poll_seconds: int = 30,
+    rpm: dict[str, float] | None = None,
+    log=print,
+):
+    """Gemini via google-genai. Batch mode needs a paid project; on the free tier use "sync",
+    which paces calls per model (`rpm`), retries rate-limit and server errors, and stops
+    cleanly when the daily quota is gone (cached answers are kept; re-run to resume)."""
     from google import genai
     from google.genai import errors
 
     client = genai.Client()  # reads GEMINI_API_KEY / GOOGLE_API_KEY
+    pacer = Pacer(rpm)
+    out_of_quota = threading.Event()
 
     def config(r: LLMRequest) -> dict:
         cfg: dict = {"system_instruction": r.system, "max_output_tokens": r.max_tokens}
@@ -190,13 +240,27 @@ def gemini_sender(mode: str = "batch", workers: int = 8, poll_seconds: int = 30,
 
     def send_sync(requests: list[LLMRequest]) -> dict[str, Body]:
         def one(r: LLMRequest) -> tuple[str, Body]:
-            try:
-                resp = client.models.generate_content(
-                    model=r.model, contents=r.user, config=config(r)
-                )
-                return r.key, body(resp)
-            except errors.APIError as e:
-                return r.key, {"error": f"api_{e.code}: {e.message}"}
+            for attempt in range(MAX_RETRIES):
+                if out_of_quota.is_set():
+                    return r.key, {"error": "daily_quota"}
+                pacer.wait(r.model)
+                try:
+                    resp = client.models.generate_content(
+                        model=r.model, contents=r.user, config=config(r)
+                    )
+                    return r.key, body(resp)
+                except errors.APIError as e:
+                    text = f"{e.message} {e.details}"
+                    if e.code == 429 and is_daily_quota(text):
+                        if not out_of_quota.is_set():
+                            log("  daily quota reached: progress is cached, re-run later")
+                        out_of_quota.set()
+                        return r.key, {"error": "daily_quota"}
+                    if e.code in (429, 500, 503) and attempt < MAX_RETRIES - 1:
+                        time.sleep(retry_delay(text, attempt))
+                        continue
+                    return r.key, {"error": f"api_{e.code}: {e.message}"}
+            return r.key, {"error": "retries_exhausted"}
 
         return _concurrent(requests, one, workers, log)
 

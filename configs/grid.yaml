@@ -37,20 +37,29 @@ top_k: [3, 5, 10]
 baselines:
   naive-rag: {chunk_size: 1000, embedding: minilm, retriever: dense, reranker: none, top_k: 5}
   bm25-only: {chunk_size: 1000, embedding: none, retriever: bm25, reranker: none, top_k: 5}
-finalists: 8                 # best retrieval configs on the dev split, ranked by nDCG@k
+finalists: 5                 # best retrieval configs on the dev split, ranked by nDCG@k
+                             # (kept small: each finalist costs 2 LLM calls per question)
 
 llm:
-  # Provider is picked from the model name (claude-* or gemini-*).
-  # Everything runs on the cheapest current Claude to keep the bill small. The judge being
-  # the same model as the generator is a known bias: scripts/review.py answers measures it
-  # (Cohen's kappa against human grades); swap the judge for claude-sonnet-5-5 if it is low.
-  generator: claude-haiku-5-5
-  judge: claude-haiku-5-5
-  testset_model: claude-haiku-5-5
-  # Effort: low | medium | high; empty = the model's default (medium on Haiku 5.5).
-  generator_effort: low
+  # Provider is picked from the model name (gemini-* or claude-*).
+  # Default: the Gemini API free tier (no cost). It has no batch mode and per-minute and
+  # per-day request limits, so calls run in "sync" mode, paced by `rpm`. When the daily
+  # quota runs out the run stops cleanly; answers are cached, so re-running resumes.
+  # Quotas reset at midnight Pacific time. Your real limits: aistudio.google.com/rate-limit
+  free_tier: true
+  mode: sync
+  generator: gemini-3.1-flash-lite
+  judge: gemini-3.8-flash      # one step up: a judge as weak as the generator lets errors through
+  testset_model: gemini-3.8-flash
+  rpm:                         # conservative guesses; raise them to match your AI Studio limits
+    gemini-3.1-flash-lite: 15
+    gemini-3.8-flash: 10
+  # Effort / thinking level: low | medium | high; empty = the model's default.
+  generator_effort: ""
   judge_effort: ""
   testset_effort: ""
+  # Paid alternative (half price in batch): set free_tier: false, mode: batch, and e.g.
+  # generator/judge/testset_model: claude-haiku-5-5.
   # USD per million tokens (input, output), standard tier; batch requests cost half.
   # Sources: Anthropic and Gemini API pricing pages (checked 2026-12-11).
   # gemini-3.8-flash doubles to (1.50, 7.50) on 2027-01-01.

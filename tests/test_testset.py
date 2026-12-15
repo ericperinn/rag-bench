@@ -66,3 +66,26 @@ def test_build_testset_with_fake_llm(docs, tmp_path):
             assert len(doc.text[span.start : span.end]) > 15
     assert any(a["status"] == "kept" for a in audit)
     assert {q.split for q in questions} == {"dev", "test"}
+
+
+def test_rejection_names_the_failed_criteria(docs, tmp_path):
+    import json
+
+    def sender(requests):
+        out = fake_sender(requests)
+        for r in requests:
+            if "audit" in r.system and "Do these passages" not in r.user:
+                body = {"analysis": "Two answers fit.", "standalone": True,
+                        "answer_supported": True, "unambiguous": False}  # fmt: skip
+                out[r.key]["text"] = json.dumps(body)
+        return out
+
+    grid = replace(load_grid(), seed=1)
+    big_docs = [replace(d, text=d.text * 4) for d in docs]
+    backend = CachedBackend(ResponseCache(tmp_path / "llm.sqlite"), sender)
+    questions, audit = build_testset(
+        big_docs, grid, backend, retrieve_for_check=lambda q: ["x"], log=lambda _: None
+    )
+    statuses = {a["status"] for a in audit if a["qtype"] != "unanswerable"}
+    assert statuses == {"rejected:unambiguous"}
+    assert {q.qtype for q in questions} == {"unanswerable"}

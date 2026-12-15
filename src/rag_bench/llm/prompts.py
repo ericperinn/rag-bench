@@ -65,7 +65,8 @@ def unanswerable_prompt(title: str, passage: str) -> str:
         "Write one question that sounds like it belongs to this topic but that Wikipedia would "
         "almost certainly NOT answer: a very specific, plausible detail (an exact minor quantity, "
         "a private conversation, an unrecorded name). It must not be answerable from the passage. "
-        "Self-contained, no reference to 'the passage'."
+        "Self-contained, no reference to 'the passage'. Set usable to true unless the passage is "
+        "off-topic boilerplate (lists, captions, pure references)."
     )
 
 
@@ -74,7 +75,13 @@ reject anything ambiguous, anything that only makes sense with the passage in vi
 answer the evidence does not fully support."""
 
 
+# "analysis" comes first so a small local model reasons before giving verdicts. Ollama's
+# constrained decoding emits keys in alphabetical order, and "analysis" sorts before the rest.
 class QuestionCheck(BaseModel):
+    analysis: str = Field(
+        description="check each criterion in turn: standalone (does it name its subject? a "
+        "pronoun such as 'it' or 'the mission' with no name fails), answer_supported, unambiguous"
+    )
     standalone: bool = Field(description="understandable without seeing the passage")
     answer_supported: bool = Field(description="the evidence fully supports the answer")
     unambiguous: bool = Field(description="exactly one correct answer")
@@ -86,6 +93,7 @@ def check_prompt(question: str, answer: str, evidence: list[str]) -> str:
 
 
 class AnswerableCheck(BaseModel):
+    analysis: str = Field(description="one or two sentences on whether the passages answer it")
     answerable: bool = Field(description="the passages contain the answer to the question")
 
 

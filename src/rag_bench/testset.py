@@ -235,10 +235,13 @@ def build_testset(
         if v.error or not v.parsed:
             audit.append({**row, "status": f"check_error:{v.error}"})
             continue
-        ok = (not v.parsed["answerable"]) if not q.answerable else all(v.parsed.values())
-        if not ok:
-            failed = [k for k, val in v.parsed.items() if val != (not q.answerable)]
-            audit.append({**row, "status": "rejected:" + ",".join(failed or ["answerable"])})
+        verdict = {k: val for k, val in v.parsed.items() if isinstance(val, bool)}
+        if q.answerable:
+            failed = [k for k, val in verdict.items() if not val]
+        else:
+            failed = ["answerable"] if verdict.get("answerable") else []
+        if failed:
+            audit.append({**row, "status": "rejected:" + ",".join(failed)})
             continue
         audit.append({**row, "status": "kept"})
         kept[q.qtype].append(q)

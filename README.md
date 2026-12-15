@@ -2,111 +2,397 @@
 
 **Which RAG configuration actually works, and why do the others fail?**
 
-rag-bench runs every combination of five retrieval design choices on the same corpus and
-questions, measures retrieval, generation and final answer quality, and explains its failures
-in a Streamlit dashboard.
+rag-bench is a laboratory for Retrieval-Augmented Generation. It builds every combination of five
+design choices (chunk size, embedding model, BM25 / vector / hybrid search, re-ranker and top-k),
+runs all of them on the same documents and questions, and measures three things: did the search
+find the right evidence, did the model answer correctly, and *when it failed, whose fault was it*.
+Everything ends up in an interactive dashboard, including a page where you can ask your own
+question and watch each step of the pipeline run.
 
-| Axis | Levels |
+![Python 3.12](https://img.shields.io/badge/python-3.12-3776ab)
+![LangChain](https://img.shields.io/badge/LangChain-1.x-1c3c3c)
+![Streamlit](https://img.shields.io/badge/dashboard-Streamlit-ff4b4b)
+![Runs locally for free](https://img.shields.io/badge/LLM-local%20Ollama%20%7C%20Gemini%20%7C%20Claude-00b894)
+![Tests](https://img.shields.io/badge/tests-pytest-0a9edc)
+
+![Asking the RAG a question: each pipeline step runs live, then the answer and its provenance graph appear](docs/images/ask-demo.gif)
+
+<sub>The **Ask** page: the question goes through keyword search, vector search, fusion, re-ranking
+and context selection, and a local LLM writes the answer. The graph shows which chunks reached the
+answer and which were cut along the way. ([MP4 version](docs/images/ask-demo.mp4))</sub>
+
+---
+
+## Contents
+
+- [Key findings](#key-findings)
+- [RAG in two minutes](#rag-in-two-minutes)
+- [What is being compared](#what-is-being-compared)
+- [A worked example](#a-worked-example-the-ask-page)
+- [The dashboard](#the-dashboard)
+- [Metrics, explained](#metrics-explained)
+- [Method](#method)
+- [Run it yourself](#run-it-yourself)
+- [Engineering notes](#engineering-notes)
+- [Project layout](#project-layout)
+- [Limitations](#limitations)
+
+---
+
+## Key findings
+
+> **Preliminary.** The numbers below come from the small demo run (22 hand-written questions, two
+> embedding models). The full run (~100 generated questions, four embedding models, answer
+> generation and grading) is in progress. [CONCLUSIONS.md](CONCLUSIONS.md) will hold the final,
+> confidence-interval-backed results.
+
+| | Recall@k | nDCG@k |
+|---|---:|---:|
+| **Naive RAG** (1000-char chunks, MiniLM, vector only, no re-ranker, top-5) | 0.65 | 0.46 |
+| **Best config** (500-char chunks, hybrid search, bge-reranker, top-10) | 0.96 | **0.81** |
+
+How much each design choice moved retrieval quality (mean nDCG@k over every other setting):
+
+| Choice | Worst → best | Gain |
+|---|---|---:|
+| **Re-ranker** | none 0.59 → bge-reranker 0.70 | **+0.11** |
+| **Top-k** | 3 chunks 0.61 → 10 chunks 0.68 | +0.08 |
+| **Embedding model** | MiniLM 0.63 → bge-small 0.68 | +0.05 |
+| **Retriever** | BM25 0.61 → vector 0.64 → hybrid 0.66 | +0.05 |
+| **Chunk size** | 1000 0.60 → 500 0.67 | +0.06 |
+
+What these numbers say so far:
+
+1. **A re-ranker is the cheapest big win.** It reads the question and each candidate together,
+   so it catches chunks that *share words* with the question but don't answer it (see the
+   [worked example](#a-worked-example-the-ask-page)). The price is latency: ~3 s per query on CPU.
+2. **Hybrid search beats either half.** Keyword search nails names and numbers ("Apollo 13"),
+   vector search catches paraphrases ("aborted" ≈ "called off"). Fused, they miss less.
+3. **More context finds more, but costs more.** Top-10 raises recall, but it also sends 2× the
+   tokens to the LLM. The Pareto chart on the Retrieval page shows which configs are worth their cost.
+4. **Small benchmarks lie.** On the demo's 7-question test split, the config that won on dev
+   *lost* to the naive baseline. That's exactly why this project picks configs on dev, reports on
+   a held-out test split and shows confidence intervals everywhere. The full run has ~7× more
+   questions.
+
+---
+
+## RAG in two minutes
+
+A language model only knows what it saw in training, and it guesses when it doesn't know.
+**RAG** fixes this by first **searching** a document collection for relevant passages, then asking
+the model to **answer using only those passages**. If the search fails, the best model in the world
+can't answer correctly, which is why most of this project is about measuring the search.
+
+```mermaid
+flowchart LR
+    Q([Question]) --> B[Keyword search<br/>BM25]
+    Q --> V[Vector search<br/>embedding model]
+    B --> F[Fusion<br/>reciprocal rank fusion]
+    V --> F
+    F -->|top 20 candidates| R[Re-ranker<br/>cross-encoder]
+    R -->|top k| C[Context<br/>numbered passages]
+    C --> L[LLM]
+    L --> A([Answer with citations])
+
+    D[(58 Wikipedia articles)] -.->|split into chunks| B
+    D -.->|split + embed| V
+```
+
+| Step | What it does | Implemented with |
+|---|---|---|
+| **Chunking** | Cuts long articles into pieces the search can return | LangChain `RecursiveCharacterTextSplitter` |
+| **Keyword search (BM25)** | Scores chunks by shared words, weighting rare words higher | LangChain `BM25Retriever` |
+| **Vector search** | Turns text into vectors that encode *meaning*; finds the nearest chunks | `HuggingFaceEmbeddings` + exact cosine search in NumPy |
+| **Fusion** | Merges both rankings; a chunk ranked well by either list rises | LangChain `EnsembleRetriever` (weighted RRF) |
+| **Re-ranker** | A slower, more accurate model rereads question + chunk together and scores 0–1 | `HuggingFaceCrossEncoder` + `CrossEncoderReranker` |
+| **Generation** | The LLM answers from the numbered passages, or says it can't | Ollama (local), Gemini or Claude |
+
+---
+
+## What is being compared
+
+| Axis | Levels | Why it matters |
+|---|---|---|
+| Chunk size | 500 / 1000 / 2000 characters (15% overlap) | Small chunks are precise but can cut an answer in half; big ones keep context but dilute the match |
+| Embedding model | all-MiniLM-L6-v2, bge-small-en-v1.5, bge-base-en-v1.5, e5-base-v2 | How well "meaning" is captured, against model size and speed |
+| Retriever | vector (dense), BM25, hybrid | Exact words against meaning, or both |
+| Re-ranker | none, ms-marco-MiniLM-L-6-v2, bge-reranker-base | Whether a second, more careful pass is worth its latency |
+| Top-k | 3 / 5 / 10 chunks sent to the LLM | Recall against cost and noise in the prompt |
+
+That's **~240 retrieval configurations** (BM25 doesn't use an embedding model, so it's deduplicated).
+All of them are scored with local models at no cost. The 3 best on the dev split, plus two
+deliberate baselines (**naive RAG** and **BM25 only**), go on to answer generation and grading.
+
+---
+
+## A worked example: the Ask page
+
+Question: *"What was the main goal of the Voyager program?"*. Config: 500-char chunks, hybrid
+search, MiniLM, bge-reranker, top-10.
+
+> **Answer:** The main goal of the Voyager program was to study the outer planets and eventually
+> explore interstellar space beyond the Sun's heliosphere.
+
+**Provenance graph.** Read it left to right: the question feeds both searches (orange = keyword,
+blue = vector). Each chunk they found is a node; **green** chunks were sent to the LLM, **grey** ones
+were found but cut by fusion, the re-ranker or top-k. Links into **Answer** show which chunks the
+answer actually drew from.
+
+![Provenance graph: question → BM25 and vector search → chunks → answer](docs/images/ask-graph.png)
+
+**Chunks and scores.** The same story as a table. Look at the first row: `voyager-2:500:9` was
+ranked **#1 by both searches**, but the re-ranker scored it **0.009** and dropped it. It mentions
+Voyager many times, but it describes the probe's trajectory, not the program's goal. Meanwhile
+`voyager-2:500:1` (re-ranker 0.998) and `voyager-1:500:0` made it in, and the answer overlaps
+64% with each. That's the re-ranker earning its keep, in one row.
+
+![Chunks with their BM25 rank, vector rank, fused rank, re-ranker score and overlap with the answer](docs/images/ask-chunks.png)
+
+**Timeline.** How long each component took (log scale). Search and fusion take milliseconds; the
+re-ranker takes ~2.5 s on CPU and the local LLM ~10–15 s on a mid-range GPU.
+
+![Timeline of each pipeline step](docs/images/ask-timeline.png)
+
+The **Prompt sent** tab shows the exact prompt the LLM received, so nothing is hidden.
+
+---
+
+## The dashboard
+
+`uv run streamlit run dashboard/Overview.py` opens six pages:
+
+| Page | Question it answers |
 |---|---|
-| Chunk size | 500 / 1000 / 2000 characters (15% overlap, `RecursiveCharacterTextSplitter`) |
-| Embedding model | all-MiniLM-L6-v2, bge-small-en-v1.5, bge-base-en-v1.5, e5-base-v2 |
-| Retriever | dense, BM25, hybrid (reciprocal rank fusion via `EnsembleRetriever`) |
-| Re-ranker | none, ms-marco-MiniLM-L-6-v2, bge-reranker-base (over the top-20 candidates) |
-| Top-k | 3 / 5 / 10 |
+| **Overview** | What's the best config, how much better than the baselines is it, and which factor mattered most? |
+| **Ask** | What happens, step by step, when I ask a question? (above) |
+| **Retrieval** | How does each factor affect search quality? How do factors interact? Which configs are worth their cost? |
+| **Generation** | Do better search scores turn into more correct, more faithful answers? |
+| **Errors** | When an answer is wrong, why? Drill down into any question: retrieved chunks with the gold evidence highlighted, the answer and the judge's verdict |
+| **Judge** | Can we trust the LLM judge? Agreement with human grades (Cohen's kappa), confusion matrix, disagreements |
 
-That makes about 240 retrieval configurations. All of them are scored for free with local models. The best
-ones on the dev split, plus two deliberate baselines ("naive RAG" and "BM25 only"), go on to
-answer generation and grading by an LLM judge (Gemini free tier by default; Claude also supported).
+### Retrieval
+
+![Retrieval page: effect of each factor with confidence intervals, chunk size × embedding heatmap, re-ranker × top-k, and the quality-vs-cost Pareto front](docs/images/retrieval.png)
+
+- **Effect of each factor.** Each dot is the mean over every config that shares that level, with a
+  95% confidence interval. If two intervals overlap, there's no clear winner.
+- **Chunk size × embedding.** The heatmap shows whether the best chunk size depends on the model.
+- **Re-ranker × top-k.** The re-ranker helps most when you can only afford a few chunks (k=3).
+- **Quality vs cost.** Every config is a dot; the dotted **Pareto front** marks the configs no other
+  config beats on both quality and context tokens. Only those are sensible choices for a given budget.
+
+### Overview
+
+![Overview page: headline numbers, what moved retrieval quality, finalists vs baselines](docs/images/overview.png)
+
+<sub>Screenshots of the Generation, Errors and Judge pages will be added when the full run finishes.</sub>
+
+---
+
+## Metrics, explained
+
+### Retrieval: did the search find the evidence?
+
+Every test question comes with **gold evidence**: the exact passage(s) that answer it.
+
+| Metric | Plain-language meaning | Example (top-5) |
+|---|---|---|
+| **Hit@k** | Was *any* gold passage among the k chunks? (yes = 1, no = 0) | gold at rank 4 → 1 |
+| **Recall@k** | What fraction of the gold passages were found? Matters for multi-hop questions that need two passages | found 1 of 2 → 0.5 |
+| **Precision@k** | What fraction of the k chunks were useful? | 1 useful of 5 → 0.2 |
+| **MRR** | How high was the *first* gold chunk? 1 / rank | rank 1 → 1.0, rank 2 → 0.5, rank 4 → 0.25 |
+| **nDCG@k** | Like MRR but counts *every* gold chunk, discounting lower positions. **The headline metric** | |
+
+Also tracked: **context tokens** (what the LLM would pay to read) and **latency** per step.
+
+### Generation: was the answer good?
+
+An LLM judge grades every answer with structured output:
+
+| Metric | Meaning |
+|---|---|
+| **Correctness** | Matches the reference answer? correct (1) / partial (0.5) / incorrect (0) |
+| **Faithfulness** | The judge splits the answer into claims and checks each against the retrieved passages. Unsupported claims = **hallucination** |
+| **Relevance** | Does it address the question? |
+| **Abstention** | On questions the corpus *can't* answer, did it say "I don't know"? |
+| **Token F1** | Word overlap with the reference. A judge-free sanity check |
+
+### Error taxonomy: whose fault was it?
+
+Every answer gets exactly one root cause. This tells you **where to invest**: if most failures are
+retrieval misses, a bigger LLM won't help.
+
+| Type | Meaning | Fix lives in |
+|---|---|---|
+| `correct` | | |
+| `retrieval_miss` | The gold evidence never reached the LLM | search |
+| `generation_error` | The evidence was there; the answer was still wrong | prompt / model |
+| `hallucination` | Wrong, with claims the context does not support | prompt / model |
+| `false_abstention` | Said "I don't know" although the evidence was there | prompt |
+| `missed_abstention` | Answered a question the corpus cannot answer | prompt / model |
+
+### Statistics: is the difference real?
+
+- **95% bootstrap confidence intervals** on every mean: the range the true value probably lies in.
+- **Paired bootstrap** against each baseline on the *same* questions. If the interval of the
+  difference crosses zero, the dashboard calls it a **statistical tie**.
+- **Dev / test split** (2/3, 1/3): configs are *chosen* on dev and *reported* on test, so the
+  headline number isn't tuned to the questions it's measured on.
+- **Judge validation:** human grades on a sample (`scripts/review.py answers`), compared with the
+  judge through **Cohen's kappa**. Above ~0.6 means substantial agreement.
+
+---
 
 ## Method
 
-**Corpus.** 58 long English Wikipedia articles on space exploration, frozen in
-`data/corpus/documents.jsonl`. They're long because chunk size can only matter when documents are longer
-than a chunk. They share one theme on purpose: Apollo 11 and Apollo 13 share most of their vocabulary,
-which gives the retrievers realistic distractors.
+<details>
+<summary><b>Corpus</b>: 58 long Wikipedia articles on one theme</summary>
 
-**Testset.** About 150 synthetic questions written by an LLM (gemini-3.8-flash by default) from sampled passages:
-factual (~60%), multi-hop across two passages (~25%) and unanswerable (~15%, to test whether
-the system knows when to say "I don't know"). Each answerable question has **gold evidence
-spans**: character offsets of a verbatim quote, located in the source text. A candidate whose
-quote cannot be found is dropped. A second model audits every candidate (is it standalone,
-supported, unambiguous?). An unanswerable candidate is dropped when retrieval finds passages
-that answer it. `scripts/review.py questions` lets a person reject more. Every decision is logged in
-`data/testset/audit.jsonl`.
+58 English Wikipedia articles on space exploration (2.2 M characters), downloaded once through
+the MediaWiki API and frozen in `data/corpus/documents.jsonl`. They're **long** because chunk size
+can only matter when documents are longer than a chunk. They share **one theme** on purpose:
+Apollo 11 and Apollo 13 share most of their vocabulary, which gives the retrievers realistic
+distractors.
+</details>
 
-**Relevance without per-config labels.** A chunk is relevant when it covers at least half of
-a gold span (or at least half of the chunk lies inside one). Chunks keep their character offsets, so the same
-labels work for any chunk size.
+<details>
+<summary><b>Testset</b>: synthetic questions with verified evidence spans</summary>
 
-**Retrieval metrics.** Hit@k, Recall@k, Precision@k, MRR@k and nDCG@k. Recall and nDCG count
-each gold span once, at the first chunk that covers it. Otherwise small overlapping chunks would get
-credit for redundancy. Also tracked: context tokens sent to the LLM, and latency.
+An LLM writes candidate questions from sampled passages:
 
-**Generation metrics.** An LLM judge (gemini-3.8-flash by default, structured outputs) grades each
-answer against the reference (correct / partial / incorrect). It splits the answer into claims
-and checks each claim against the retrieved context (faithfulness), detects abstentions and
-rates relevance. Token F1 is a judge-free sanity check. Before you trust the judge, compare it
-with blind human grades (`scripts/review.py answers`). The dashboard reports Cohen's kappa.
+- **factual** (~60%): one passage answers it
+- **multi-hop** (~25%): needs two passages
+- **unanswerable** (~15%): looks plausible, but the corpus can't answer it (tests abstention)
 
-**Error taxonomy.** Each answer gets one root cause:
+Each answerable question carries a **verbatim quote**. It's located in the source text to get
+character offsets, and a candidate whose quote can't be found is dropped. A second pass audits
+every candidate (standalone? supported? unambiguous?). An unanswerable candidate is dropped when
+retrieval finds passages that answer it. `scripts/review.py questions` lets a person reject
+more. Every decision is logged in `data/testset/audit.jsonl`.
+</details>
 
-| Type | Meaning |
-|---|---|
-| `retrieval_miss` | the gold evidence was not in the context |
-| `generation_error` | the evidence was there, the answer was still wrong |
-| `hallucination` | wrong, with claims the context does not support |
-| `false_abstention` | "I don't know" although the evidence was retrieved |
-| `missed_abstention` | answered a question the corpus cannot answer |
+<details>
+<summary><b>Relevance without labelling each config</b>: span overlap</summary>
 
-**Statistics.** Configs are chosen on the **dev** split (2/3) and reported on the held-out
-**test** split (1/3), so the headline number is not overfit to the benchmark. Every mean comes
-with a 95% bootstrap CI, and comparisons against baselines use a paired bootstrap on the same
-questions.
+Gold evidence is stored as character offsets, `(doc_id, start, end)`. Chunks keep their offsets
+too (`add_start_index=True`, verified against the source text). A chunk is **relevant** when it
+covers ≥ 50% of a gold span, or when ≥ 50% of the chunk lies inside one. The same labels work
+for 500-, 1000- and 2000-character chunks, so configs with different chunkings are compared
+fairly without hand-labelling anything per config. Recall and nDCG count each gold span once, at
+the first chunk that covers it, so small overlapping chunks get no credit for redundancy.
 
-## Reproduce
+```
+source text   ─────────[=====gold span=====]──────────────
+500 chunks    |  c1  |  c2  |  c3  |  c4  |  c5  |         c2, c3, c4 relevant (mostly inside the span)
+2000 chunk    |              c1                 |          relevant (covers ≥ 50% of the span)
+```
+</details>
+
+---
+
+## Run it yourself
+
+**Requirements:** [uv](https://docs.astral.sh/uv/), Python 3.12 and, for answer generation,
+[Ollama](https://ollama.com) (free, local). The retrieval benchmark runs entirely on CPU with no API.
 
 ```bash
 uv sync
-uv run pytest                                  # offline, about 10 s
+uv run pytest                                   # offline, ~10 s
 
-uv run rag-bench fetch-corpus                  # optional: the snapshot is already committed
-uv run python scripts/precompute_embeddings.py # optional: warms the embedding cache (CPU, slow)
+# Local LLM (default): free, ~4 GB of RAM/VRAM
+ollama pull qwen3:4b-instruct
 
-# GEMINI_API_KEY from a project WITHOUT billing = free tier (default). Claude: ANTHROPIC_API_KEY
-uv run rag-bench build-testset                 # free tier: $0, paced; re-run to resume
-uv run python scripts/review.py questions      # optional human pass
+# Explore right away with the demo results
+uv run streamlit run dashboard/Overview.py      # → http://localhost:8501
 
-uv run rag-bench run-retrieval                 # all configs, local models, no API cost
-uv run rag-bench run-generation                # free tier: $0; may span days of quota
-uv run python scripts/review.py answers        # human grades to validate the judge
-
-uv run rag-bench publish                       # copy small result tables to results/published/
-uv run streamlit run dashboard/Overview.py
-```
-
-API calls go through the provider's batch API (half price) by default. Pass `--mode sync` for
-faster turnaround. Every response is cached in `cache/llm.sqlite`, so re-runs are free. The
-generator (default `gemini-3.1-flash-lite`), the judge and their thinking levels are set in
-`configs/grid.yaml`. Model names route by prefix: `claude-*` to the Anthropic API, `gemini-*` to Gemini.
-
-Try one configuration interactively:
-
-```bash
+# Or ask from the terminal
 uv run rag-bench ask "Who commanded Apollo 13?" --config "c1000|bge-small|hybrid|bge-reranker|k5"
 ```
 
-## Layout
+Full benchmark (resumable: re-run any step after an interruption and it continues where it stopped):
+
+```bash
+bash scripts/run_all.sh                          # all four steps below, logged to results/main/run.log
+
+uv run rag-bench build-testset                   # generate + audit the questions
+uv run rag-bench run-retrieval --run main        # ~240 configs, local models
+uv run rag-bench run-generation --run main       # answers + LLM judge on the finalists
+uv run rag-bench publish --run main              # small tables to results/published/
+```
+
+Optional steps:
+
+```bash
+uv run python scripts/precompute_embeddings.py   # warm the embedding cache
+uv run python scripts/review.py questions        # human pass over the testset
+uv run python scripts/review.py answers          # human grades to validate the judge
+uv run --no-project --with playwright --with pillow python scripts/capture_screenshots.py  # README images
+```
+
+**Switching LLMs.** Models are set in `configs/grid.yaml` and routed by name:
+
+| Prefix | Provider | Credentials |
+|---|---|---|
+| `ollama/…` | local Ollama (default: `ollama/qwen3:4b-instruct`) | none |
+| `gemini-…` | Google Gemini (free tier supported, with rate pacing) | `GEMINI_API_KEY` |
+| `claude-…` | Anthropic Claude (batch API at half price) | `ANTHROPIC_API_KEY` |
+
+Paid providers print a cost estimate and ask before spending anything (`--yes` skips the prompt).
+
+---
+
+## Engineering notes
+
+- **Everything is cached.** Embeddings are stored as `.npy` files keyed by a fingerprint of the
+  model and chunking. Re-ranker scores and every LLM response are cached too (SQLite, keyed by a
+  hash of the request). Re-running analyses or the dashboard costs nothing. Failed calls are never
+  cached.
+- **Resumable long runs.** Responses are saved in slices of 8, so an interrupted multi-hour run
+  loses seconds of work, not hours.
+- **One provider-neutral LLM layer.** `LLMRequest` → cache → provider sender (Ollama, Gemini sync
+  with pacing and retry, Claude batches). Swapping models is a config change.
+- **Retrieval is layered for speed.** Exact NumPy cosine search (no ANN noise in the comparison).
+  The re-ranker runs once over the top-20 candidates, and top-k is just a cut. That's how ~240
+  configs fit on a CPU.
+- **LangChain where it adds value.** Splitters, `BM25Retriever`, `EnsembleRetriever`,
+  `CrossEncoderReranker` + `ContextualCompressionRetriever` (see `src/rag_bench/pipeline.py`).
+  The Ask page re-implements the same steps with tracing so every intermediate score is visible.
+- **Tested.** Metrics against hand-computed values, chunk offsets against the source text, span
+  relevance, RRF, cache keys, bootstrap reproducibility, and an end-to-end run with a fake LLM.
+
+---
+
+## Project layout
 
 ```
-configs/            grid.yaml (experiment axes, models, prices), topics.yaml (corpus)
+configs/            grid.yaml (axes, models, prices), topics.yaml (corpus)
 data/               corpus snapshot and testset
-src/rag_bench/      chunking, retrieval/, relevance, metrics/, llm/, testset, experiment,
-                    generation, analysis, pipeline (one config as a LangChain chain), cli
-dashboard/          Streamlit app (Overview + Retrieval, Generation, Errors, Judge pages)
-scripts/            embedding warm-up, human review
-results/            run outputs (git-ignored), results/published/ is committed for the dashboard
+src/rag_bench/
+  chunking.py       splitter with verified character offsets
+  retrieval/        dense, bm25, hybrid, rerank
+  relevance.py      span-overlap relevance labels
+  metrics/          retrieval, generation, stats (bootstrap, kappa)
+  llm/              provider-neutral client, SQLite cache, prompts and schemas
+  testset.py        question generation, quote location, audit, dev/test split
+  experiment.py     runs the retrieval grid, writes parquet
+  generation.py     answers + judge for the finalists
+  analysis.py       factor effects, baselines, Pareto front
+  trace.py          step-by-step traced pipeline for the Ask page
+  pipeline.py       one config as a LangChain chain
+  cli.py            fetch-corpus, build-testset, run-retrieval, run-generation, publish, ask
+dashboard/          Streamlit app (Overview + Ask, Retrieval, Generation, Errors, Judge)
+scripts/            run_all.sh, embedding warm-up, human review, screenshot capture
+tests/              pytest suite (offline)
+docs/images/        README screenshots and demo video
 ```
 
-## Results
+## Limitations
 
-See [CONCLUSIONS.md](CONCLUSIONS.md) and the dashboard.
+- **Synthetic questions.** An LLM wrote them from the corpus, so they may be easier than real users'
+  questions. The audit pass and optional human review reduce, but don't remove, this bias.
+- **One domain, English only.** Conclusions about chunk size and embedding models may not transfer
+  to legal contracts or code.
+- **Small local LLM.** A 4B model is a realistic budget choice, not a ceiling. Generation scores
+  would be higher with a frontier model; the *relative* comparison between retrieval configs is the point.
+- **LLM-as-judge** can be wrong. That's why the Judge page reports agreement with human grades.

@@ -102,4 +102,7 @@ st.dataframe(rows, hide_index=True, width="stretch")
 conclusions = ROOT / "CONCLUSIONS.md"
 if conclusions.exists():
     st.subheader("Conclusions")
-    st.markdown(conclusions.read_text(encoding="utf-8"))
+    text = conclusions.read_text(encoding="utf-8")
+    body = text.split("\n", 1)[1] if text.startswith("# ") else text  # the subheader replaces it
+    with st.expander("Full write-up (CONCLUSIONS.md)"):
+        st.markdown(body)

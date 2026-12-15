@@ -45,39 +45,47 @@ answer and which were cut along the way. ([MP4 version](docs/images/ask-demo.mp4
 
 ## Key findings
 
-> **Preliminary.** The numbers below come from the small demo run (22 hand-written questions, two
-> embedding models). The full run (~100 generated questions, four embedding models, answer
-> generation and grading) is in progress. [CONCLUSIONS.md](CONCLUSIONS.md) will hold the final,
-> confidence-interval-backed results.
+Full run: 88 synthetic questions, 243 retrieval configs and 5 finalists answering with a local
+4B model. Total API cost: $0. Configs were **picked on dev and reported on the held-out test split**.
+Details, confidence intervals and caveats are in [CONCLUSIONS.md](CONCLUSIONS.md).
 
-| | Recall@k | nDCG@k |
-|---|---:|---:|
-| **Naive RAG** (1000-char chunks, MiniLM, vector only, no re-ranker, top-5) | 0.65 | 0.46 |
-| **Best config** (500-char chunks, hybrid search, bge-reranker, top-10) | 0.96 | **0.81** |
+| Test split | Recall@k | nDCG@k | Answer correctness | Faithfulness | Context tokens |
+|---|---:|---:|---:|---:|---:|
+| **Naive RAG** (1000-char chunks, MiniLM, vector only, no re-ranker, top-5) | 0.75 | 0.67 | 0.91 | 0.80 | ~950 |
+| **BM25 only** (keyword search, no re-ranker, top-5) | 0.73 | 0.65 | 0.88 | 0.79 | ~930 |
+| **Best on dev** (1000-char chunks, bge-base, vector, MiniLM re-ranker, top-10) | **0.94** | **0.82** | **0.98** | **0.88** | ~1860 |
 
-How much each design choice moved retrieval quality (mean nDCG@k over every other setting):
+Retrieval gains are statistically clear: nDCG +0.15 [+0.03, +0.27] and recall +0.19 [+0.04, +0.33]
+over naive RAG, paired on the same questions. Answer gains (+0.07) point the same way, but with 28
+test questions the interval still crosses zero.
+
+How much each design choice moved retrieval quality (mean nDCG@k on dev over every other setting):
 
 | Choice | Worst → best | Gain |
 |---|---|---:|
-| **Re-ranker** | none 0.59 → bge-reranker 0.70 | **+0.11** |
-| **Top-k** | 3 chunks 0.61 → 10 chunks 0.68 | +0.08 |
-| **Embedding model** | MiniLM 0.63 → bge-small 0.68 | +0.05 |
-| **Retriever** | BM25 0.61 → vector 0.64 → hybrid 0.66 | +0.05 |
-| **Chunk size** | 1000 0.60 → 500 0.67 | +0.06 |
+| **Chunk size** | 500: 0.78 → 2000: 0.82 → 1000: 0.84 | **+0.06** |
+| **Re-ranker** | bge-reranker: 0.78 → none: 0.81 → MiniLM: 0.86 | +0.05 |
+| **Retriever** | vector: 0.80 → hybrid: 0.83 → BM25: 0.84 | +0.05 |
+| **Top-k** | 3 chunks: 0.79 → 10 chunks: 0.83 | +0.04 |
+| **Embedding model** | MiniLM: 0.80 → bge-base: 0.82 | +0.02 |
 
-What these numbers say so far:
+What the numbers say:
 
-1. **A re-ranker is the cheapest big win.** It reads the question and each candidate together,
-   so it catches chunks that *share words* with the question but don't answer it (see the
-   [worked example](#a-worked-example-the-ask-page)). The price is latency: ~3 s per query on CPU.
-2. **Hybrid search beats either half.** Keyword search nails names and numbers ("Apollo 13"),
-   vector search catches paraphrases ("aborted" ≈ "called off"). Fused, they miss less.
-3. **More context finds more, but costs more.** Top-10 raises recall, but it also sends 2× the
-   tokens to the LLM. The Pareto chart on the Retrieval page shows which configs are worth their cost.
-4. **Small benchmarks lie.** On the demo's 7-question test split, the config that won on dev
-   *lost* to the naive baseline. That's exactly why this project picks configs on dev, reports on
-   a held-out test split and shows confidence intervals everywhere. The full run has ~7× more
-   questions.
+1. **Better search fixes the failures that matter.** The baselines' errors were mostly *retrieval
+   misses*, where the evidence never reached the LLM. The best config almost never misses, and its
+   remaining errors are the small LLM mixing up facts. Next time, the money goes to the model, not
+   the search.
+2. **The bigger re-ranker lost.** `bge-reranker-base` (278 M parameters) did worse than no re-ranker,
+   while the 22 M-parameter MiniLM cross-encoder was the best upgrade, at 1/6 of the latency. The
+   synthetic questions reuse their passage's words, which suits a re-ranker trained on web search
+   queries. On multi-hop questions, which need more than word matching, bge-reranker was the best.
+   **Leaderboards don't replace measuring on your own data.**
+3. **Chunk size mattered more than the embedding model.** Swapping between four embedding models
+   moved nDCG by 0.02; picking the wrong chunk size cost 0.06.
+4. **More context costs more.** Top-10 doubles the tokens sent to the LLM. On the Pareto front,
+   `BM25 + MiniLM re-ranker + top-5` keeps nearly all the quality for half the tokens.
+5. **Small benchmarks lie.** On the 22-question demo run, 1000-char chunks came out *worst*. With
+   4× more questions they came out *best*. That's why everything here has confidence intervals.
 
 ---
 
@@ -190,7 +198,25 @@ The **Prompt sent** tab shows the exact prompt the LLM received, so nothing is h
 
 ![Overview page: headline numbers, what moved retrieval quality, finalists vs baselines](docs/images/overview.png)
 
-<sub>Screenshots of the Generation, Errors and Judge pages will be added when the full run finishes.</sub>
+### Generation
+
+![Generation page: answer correctness and faithfulness per finalist, abstention, and retrieval quality vs answer quality](docs/images/generation.png)
+
+- **Abstention.** Every finalist said "I don't know" on the unanswerable questions. The baselines
+  also said it on 17% of *answerable* test questions, because their 5 chunks missed the evidence.
+- **Retrieval vs answers.** One dot per finalist. Better retrieval goes with better answers, except
+  BM25 + re-ranker, which retrieves well but answers worse. Its ten chunks may distract the small model.
+
+### Errors
+
+![Errors page: root cause of every answer per config, and a drill-down into one answer with the gold evidence highlighted](docs/images/errors.png)
+
+The stacked bars give one root cause per answer. Below them, any answer can be opened: the judge's
+verdict and claims, then every retrieved chunk with the **gold evidence highlighted**. The case shown
+is an honest one: the judge flagged "Lockheed built the spacecraft" as unsupported, although the
+highlighted chunk says "built by Lockheed Martin". **The judge makes mistakes too.** That's why the
+Judge page compares it with human grades.
+
 
 ---
 
@@ -307,7 +333,7 @@ uv run pytest                                   # offline, ~10 s
 # Local LLM (default): free, ~4 GB of RAM/VRAM
 ollama pull qwen3:4b-instruct
 
-# Explore right away with the demo results
+# Explore the published results right away
 uv run streamlit run dashboard/Overview.py      # → http://localhost:8501
 
 # Or ask from the terminal
@@ -393,10 +419,14 @@ docs/images/        README screenshots and demo video
 
 ## Limitations
 
-- **Synthetic questions.** An LLM wrote them from the corpus, so they may be easier than real users'
-  questions. The audit pass and optional human review reduce, but don't remove, this bias.
+- **Synthetic questions.** An LLM wrote each one while reading a passage, so they reuse its words.
+  That makes search easier than with real users' questions and favours keyword methods. Trust the
+  *ranking* of configs more than the absolute scores.
+- **Small testset.** There are 88 questions (29 on test), only 13 of them multi-hop, so the
+  answer-level differences are not yet significant.
 - **One domain, English only.** Conclusions about chunk size and embedding models may not transfer
   to legal contracts or code.
 - **Small local LLM.** A 4B model is a realistic budget choice, not a ceiling. Generation scores
   would be higher with a frontier model; the *relative* comparison between retrieval configs is the point.
-- **LLM-as-judge** can be wrong. That's why the Judge page reports agreement with human grades.
+- **LLM-as-judge** can be wrong, and here the judge is the same 4B model as the generator. The
+  Judge page reports agreement with human grades once they are collected (`scripts/review.py answers`).

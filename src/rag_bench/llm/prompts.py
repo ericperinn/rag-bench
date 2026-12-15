@@ -65,8 +65,7 @@ def unanswerable_prompt(title: str, passage: str) -> str:
         "Write one question that sounds like it belongs to this topic but that Wikipedia would "
         "almost certainly NOT answer: a very specific, plausible detail (an exact minor quantity, "
         "a private conversation, an unrecorded name). It must not be answerable from the passage. "
-        "Self-contained, no reference to 'the passage'. Set usable to true unless the passage is "
-        "off-topic boilerplate (lists, captions, pure references)."
+        "Self-contained, no reference to 'the passage'."
     )
 
 

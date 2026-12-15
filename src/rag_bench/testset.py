@@ -176,7 +176,10 @@ def build_testset(
         if res.error or not item:
             audit.append({**row, "status": f"error:{res.error}"})
             continue
-        if not item["usable"]:
+        # Unanswerable candidates skip the flag: small models set usable=false because the
+        # passage does not answer the question, which is the point. The retrieval check
+        # below is what filters them.
+        if qtype != "unanswerable" and not item["usable"]:
             audit.append({**row, "status": "unusable"})
             continue
         row["question"] = item["question"]

@@ -89,3 +89,22 @@ def test_rejection_names_the_failed_criteria(docs, tmp_path):
     statuses = {a["status"] for a in audit if a["qtype"] != "unanswerable"}
     assert statuses == {"rejected:unambiguous"}
     assert {q.qtype for q in questions} == {"unanswerable"}
+
+
+def test_unanswerable_ignores_usable_flag(docs, tmp_path):
+    import json
+
+    def sender(requests):
+        out = fake_sender(requests)
+        for r in requests:
+            if "NOT answer" in r.user:
+                out[r.key]["text"] = json.dumps({"usable": False, "question": "What?"})
+        return out
+
+    grid = replace(load_grid(), seed=1)
+    big_docs = [replace(d, text=d.text * 4) for d in docs]
+    backend = CachedBackend(ResponseCache(tmp_path / "llm.sqlite"), sender)
+    questions, _ = build_testset(
+        big_docs, grid, backend, retrieve_for_check=lambda q: ["x"], log=lambda _: None
+    )
+    assert any(q.qtype == "unanswerable" for q in questions)

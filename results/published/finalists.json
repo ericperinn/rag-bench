@@ -1,0 +1,7 @@
+[
+  "c1000|bge-base|dense|minilm-ce|k10",
+  "c1000|e5-base|dense|minilm-ce|k10",
+  "c1000|none|bm25|minilm-ce|k10",
+  "c1000|minilm|dense|none|k5",
+  "c1000|none|bm25|none|k5"
+]

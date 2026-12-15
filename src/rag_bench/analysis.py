@@ -38,13 +38,16 @@ def retrieval_summary(per_query: pd.DataFrame, seed: int = 0) -> pd.DataFrame:
 def factor_effects(per_query: pd.DataFrame, metric: str, split: str = "dev") -> pd.DataFrame:
     """Marginal effect of each factor level: mean over all configs sharing that level.
 
-    Questions are averaged per config first, so every config weighs the same.
+    Questions are averaged per config first, so every config weighs the same. BM25 configs
+    have no embedding model; they show up under the retriever factor, not as embedding "none".
     """
     df = per_query[(per_query["split"] == split) & per_query[metric].notna()]
     per_config = df.groupby(CONFIG_COLS, as_index=False)[metric].mean()
     rows = []
     for factor in FACTORS:
         for level, group in per_config.groupby(factor):
+            if factor == "embedding" and level == "none":
+                continue
             est = bootstrap_mean(group[metric])
             rows.append(
                 {

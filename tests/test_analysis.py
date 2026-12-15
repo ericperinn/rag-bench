@@ -65,3 +65,13 @@ def test_finalists_include_baselines():
 def test_pareto_front():
     s = pd.DataFrame({"q": [0.9, 0.8, 0.7], "c": [10, 5, 6]})
     assert pareto_front(s, "q", "c").tolist() == [True, True, False]
+
+
+def test_bm25_is_not_an_embedding_level():
+    pq = fake_per_query()
+    bm25 = pq[pq.config_id == "c500|minilm|dense|none|k3"].assign(
+        config_id="c500|none|bm25|none|k3", embedding="none", retriever="bm25"
+    )
+    eff = factor_effects(pd.concat([pq, bm25]), "ndcg")
+    assert set(eff[eff.factor == "embedding"]["level"]) == {"minilm"}
+    assert "bm25" in set(eff[eff.factor == "retriever"]["level"])

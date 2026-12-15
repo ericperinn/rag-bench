@@ -9,6 +9,9 @@ find the right evidence, did the model answer correctly, and *when it failed, wh
 Everything ends up in an interactive dashboard, including a page where you can ask your own
 question and watch each step of the pipeline run.
 
+> **New to RAG?** [docs/GUIDE.md](docs/GUIDE.md) explains every technique, metric (with worked
+> examples) and design decision in this project, from the ground up.
+
 ![Python 3.12](https://img.shields.io/badge/python-3.12-3776ab)
 ![LangChain](https://img.shields.io/badge/LangChain-1.x-1c3c3c)
 ![Streamlit](https://img.shields.io/badge/dashboard-Streamlit-ff4b4b)
@@ -36,6 +39,7 @@ answer and which were cut along the way. ([MP4 version](docs/images/ask-demo.mp4
 - [Engineering notes](#engineering-notes)
 - [Project layout](#project-layout)
 - [Limitations](#limitations)
+- [Full guide: techniques, metrics and decisions](docs/GUIDE.md)
 
 ---
 
